@@ -1,0 +1,17 @@
+[project]
+name = "xai-docs-watch"
+version = "0.1.0"
+description = "Weekly, deterministic drift monitor for public xAI (Grok) documentation: what changed, and where two pages state different numbers."
+requires-python = ">=3.9"
+license = {text = "MIT"}
+dependencies = []
+
+[project.scripts]
+xai-docs-watch = "xai_docs_watch.cli:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]

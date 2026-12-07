@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+*.egg-info/
+# This tool never writes full page text to disk. If you save pages while experimenting, keep them out of git.
+pages/

@@ -1,0 +1,5 @@
+{
+  "base": "https://docs.example.org",
+  "pages": ["overview", "developers/models", "developers/release-notes", "developers/missing"],
+  "entities": {"developers/models": "grok-example-1"}
+}
