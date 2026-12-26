@@ -66,7 +66,7 @@ As older snapshots leave the working tree, substitute any two available dates or
 
 ## How the pages are fetched
 
-The Grok docs publish Markdown at page URLs ending in `.md`, as described in [llms.txt](https://docs.grok.com/llms.txt). The watch list uses `docs.grok.com`. The tool checks the HTTP status, media type and body before accepting a page. Unusable pages are skipped in comparisons and their facts never count as removals. The [method](docs/METHOD.md) describes retries, limits and failure handling.
+The Grok docs publish Markdown at page URLs ending in `.md`, as described in [llms.txt](https://docs.grok.com/llms.txt). The watch list uses `docs.grok.com`. The tool checks the HTTP status, media type and body before accepting a page. Bodyless HTTP errors preserve their status. The client closes available error responses before a retry and stops on HTTP 429 even if cleanup fails. Unusable pages are skipped in comparisons and their facts never count as removals. The [method](docs/METHOD.md) describes retries, limits and failure handling.
 
 ## Related
 

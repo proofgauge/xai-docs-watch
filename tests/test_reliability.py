@@ -95,6 +95,33 @@ class Fetch(unittest.TestCase):
             self.assertNotIn("internal detail", failure["error"])
             sleep.assert_not_called()
 
+    def test_http_error_body_is_closed_before_retry(self):
+        body = io.BytesIO(b"unavailable")
+        errors = iter([
+            urllib.error.HTTPError(URL, 503, "unavailable", {}, body),
+            urllib.error.HTTPError(URL, 404, "not found", {}, None),
+        ])
+        with patch("time.sleep") as sleep, patch("urllib.request.urlopen", side_effect=errors):
+            sleep.side_effect = lambda _: self.assertTrue(body.closed)
+            result = fetch.fetch_one(URL)
+        self.assertEqual(result["error"], "HTTP 404")
+        sleep.assert_called_once()
+
+    def test_close_failure_preserves_rate_limit_and_skips_retry(self):
+        class BrokenBody(io.BytesIO):
+            def close(self):
+                super().close()
+                raise OSError("local transport detail")
+
+        body = BrokenBody(b"slow down")
+        err = urllib.error.HTTPError(URL, 429, "rate limited", {}, body)
+        with patch("time.sleep") as sleep, patch("urllib.request.urlopen", side_effect=err) as get:
+            result = fetch.fetch_one(URL)
+        self.assertTrue(body.closed)
+        self.assertEqual(result["error"], "HTTP 429")
+        get.assert_called_once()
+        sleep.assert_not_called()
+
     def test_server_error_retries_without_last_sleep(self):
         with patch("time.sleep") as sleep, patch(
             "urllib.request.urlopen",

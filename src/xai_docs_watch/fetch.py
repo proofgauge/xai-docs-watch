@@ -8,6 +8,7 @@ import re
 import time
 import urllib.error
 import urllib.request
+from contextlib import suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -85,7 +86,12 @@ def fetch_one(url: str, timeout: int = 30, retries: int = 2) -> dict:
                 return _read_page(r, r.status, r.headers.get("Content-Type", ""),
                                   r.headers.get("Content-Length"))
         except urllib.error.HTTPError as e:
-            e.close()
+            # On older Python versions a bodyless HTTPError has no initialized
+            # response wrapper. Cleanup must not hide the HTTP status or cause
+            # a rate-limited request to be retried.
+            if e.fp is not None:
+                with suppress(OSError, http.client.HTTPException):
+                    e.close()
             last = _failed(e.code, "HTTP %d" % e.code)
             if e.code < 500:
                 return last
