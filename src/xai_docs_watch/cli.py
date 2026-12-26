@@ -1,4 +1,4 @@
-"""Command line: `python -m xai_docs_watch run`."""
+"""Command line for collecting and replaying documentation snapshots."""
 
 from __future__ import annotations
 
@@ -9,27 +9,27 @@ from pathlib import Path
 
 from . import fetch, snapshot
 from .diff import diff_snapshots, find_inconsistencies
-from .report import render_report, readme_latest, update_changelog, update_marked
+from .publish import publish
+from .report import render_report
 
 
-def run(root: Path, offline: Path | None = None, now: dt.datetime | None = None, write: bool = True) -> dict:
+def run(root: Path, offline: Path | None = None, now: dt.datetime | None = None,
+        write: bool = True, min_pages: int = 1) -> dict:
+    """Collect a result. Insufficient coverage and dry runs never change files."""
+    if min_pages < 1:
+        raise ValueError("--min-pages must be at least 1")
     cfg = fetch.load_sources(root / "sources.json")
     fetched = fetch.read_dir(cfg, offline) if offline else fetch.fetch_all(cfg)
     snap = snapshot.build_snapshot(fetched, now, cfg.get("entities"))
-    snaps_dir = root / "snapshots"
-    old = snapshot.previous(snaps_dir, snap["date"])
+    ok = sum(1 for v in snap["pages"].values() if v.get("sha256"))
+    old = snapshot.previous(root / "snapshots", snap["date"])
     d = diff_snapshots(old, snap)
     inc = find_inconsistencies(snap)
-    if write:
-        snapshot.save(snap, snaps_dir)
-        snapshot.prune(snaps_dir)
-        (root / "reports").mkdir(exist_ok=True)
-        (root / "reports" / ("%s.md" % snap["date"])).write_text(render_report(snap, d, inc), encoding="utf-8")
-        readme = root / "README.md"
-        if readme.exists():
-            update_marked(readme, "<!-- LATEST:START -->", "<!-- LATEST:END -->", readme_latest(snap, d, inc))
-        update_changelog(root / "CHANGELOG.md", snap, d, inc)
-    return {"snapshot": snap, "diff": d, "inconsistencies": inc}
+    accepted = ok >= min_pages
+    if write and accepted:
+        publish(root, snap, d, inc)
+    return {"snapshot": snap, "diff": d, "inconsistencies": inc, "reached": ok,
+            "accepted": accepted, "written": write and accepted}
 
 
 def main(argv=None) -> int:
@@ -37,16 +37,42 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="fetch pages, write snapshot, report, README block and changelog")
     r.add_argument("--root", default=".", help="repository root (default: current directory)")
-    r.add_argument("--offline", help="read pages from this directory instead of the network (tests)")
-    r.add_argument("--min-pages", type=int, default=1, help="exit 2 if fewer pages than this were fetched")
+    r.add_argument("--offline", help="read pages from this directory instead of the network")
+    r.add_argument("--min-pages", type=int, default=1, help="require this many usable pages before writing")
+    r.add_argument("--dry-run", action="store_true", help="print the Markdown report without writing files")
+    c = sub.add_parser("compare", help="print a report for two stored snapshots without fetching or writing")
+    c.add_argument("older", type=Path)
+    c.add_argument("newer", type=Path)
     a = ap.parse_args(argv)
-    res = run(Path(a.root).resolve(), Path(a.offline) if a.offline else None)
-    snap = res["snapshot"]
-    ok = sum(1 for v in snap["pages"].values() if v.get("sha256"))
-    print("snapshot %s: %d/%d pages, %d facts; added %d removed %d changed %d; possible inconsistencies %d" % (
-        snap["date"], ok, len(snap["pages"]), len(snap["facts"]), len(res["diff"]["added"]), len(res["diff"]["removed"]),
-        len(res["diff"]["changed"]), len(res["inconsistencies"]["differ"])))
-    return 2 if ok < a.min_pages else 0
+    try:
+        if a.cmd == "compare":
+            old, new = snapshot.load(a.older), snapshot.load(a.newer)
+            if old["date"] >= new["date"]:
+                raise ValueError("Specify two snapshots in increasing date order")
+            print(render_report(new, diff_snapshots(old, new), find_inconsistencies(new)), end="")
+            return 0
+
+        res = run(Path(a.root).resolve(), Path(a.offline) if a.offline else None,
+                  write=not a.dry_run, min_pages=a.min_pages)
+        snap = res["snapshot"]
+        if not res["accepted"]:
+            print("Only %d of %d pages usable. Required %d. No files changed." % (
+                res["reached"], len(snap["pages"]), a.min_pages), file=sys.stderr)
+            for page, item in snap["pages"].items():
+                if not item.get("sha256"):
+                    print("  %s (%s)" % (page, item.get("error")), file=sys.stderr)
+            return 2
+        if a.dry_run:
+            print(render_report(snap, res["diff"], res["inconsistencies"]), end="")
+        else:
+            print("snapshot %s: %d/%d pages, %d facts; added %d removed %d changed %d; possible inconsistencies %d" % (
+                snap["date"], res["reached"], len(snap["pages"]), len(snap["facts"]),
+                len(res["diff"]["added"]), len(res["diff"]["removed"]), len(res["diff"]["changed"]),
+                len(res["inconsistencies"]["differ"])))
+        return 0
+    except (OSError, ValueError) as exc:
+        print("xai-docs-watch: %s" % exc, file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

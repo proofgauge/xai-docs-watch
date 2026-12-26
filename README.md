@@ -1,6 +1,6 @@
 # xai-docs-watch
 
-**Built with Grok.** Written with Grok Bot. The weekly run calls no API and no model, and needs no secrets.
+**Originally built with Grok Bot.** The weekly run uses public Markdown pages and needs no API key or model.
 
 A weekly check of the public Grok / xAI documentation. Every Monday it fetches a fixed list of doc pages, pulls out the numbers and limits (context windows, prices, rate-limit tiers, dates, sizes), and answers two questions with fixed rules:
 
@@ -21,6 +21,8 @@ The reports are plain Markdown in [reports/](reports/), one per week. A one-line
 - Full report: [reports/2026-12-21.md](reports/2026-12-21.md).
 <!-- LATEST:END -->
 
+**Historical counts.** The original reports counted some removed table cells twice. Replaying the stored snapshots gives 10 distinct removals for 14 December 2026 and 5 for 21 December 2026. The reports and changelog retain the figures recorded at the time. [How to replay a comparison](#replay-a-comparison).
+
 ## What is in this repository
 
 | Path | What |
@@ -35,17 +37,36 @@ Full page text is **not** stored here. The docs belong to their publisher. A sna
 
 ## Run it yourself
 
-```
+Python 3.9 or newer is sufficient. The tests and the following preview work offline. Run them in a checkout.
+
+```sh
 git clone https://github.com/proofgauge/xai-docs-watch
 cd xai-docs-watch
-PYTHONPATH=src python -m xai_docs_watch run
+PYTHONPATH=src python -m unittest discover -s tests
+PYTHONPATH=src python -m xai_docs_watch run --root tests/fixtures --offline tests/fixtures/week1 --min-pages 3 --dry-run
 ```
 
-Python 3.9 or newer, standard library only. It sends one request per listed page (about 40) and writes `snapshots/`, `reports/`, the "Latest run" block above and `CHANGELOG.md`. Tests: `PYTHONPATH=src python -m unittest discover -s tests`.
+The preview prints Markdown. The fixture includes one missing page, so changing the minimum to 4 gives exit code 2. A failed minimum leaves snapshots, reports, README and changelog untouched, even on a same-day retry.
+
+For a live check, use the weekly job's 30-page minimum. Remove `--dry-run` to write the new files and keep the latest eight snapshots. The CLI defaults to one usable page for small watch lists.
+
+```sh
+PYTHONPATH=src python -m xai_docs_watch run --min-pages 30 --dry-run
+```
+
+## Replay a comparison
+
+Use two saved snapshots in date order. This prints a report using the current comparison rules. It makes no network requests and leaves the historical files unchanged.
+
+```sh
+PYTHONPATH=src python -m xai_docs_watch compare snapshots/2026-12-14.json snapshots/2026-12-21.json
+```
+
+As older snapshots leave the working tree, substitute any two available dates or recover the files from Git history.
 
 ## How the pages are fetched
 
-The Grok docs publish every page as Markdown when `.md` is added to its URL (this is stated in the site's [llms.txt](https://docs.grok.com/llms.txt)). Those Markdown pages are what this tool reads. Old `docs.x.ai` links answer with a redirect to `docs.grok.com`, so the list uses the new address. If a page cannot be fetched in a given week, it is skipped for that week and **not** reported as removed.
+The Grok docs publish Markdown at page URLs ending in `.md`, as described in [llms.txt](https://docs.grok.com/llms.txt). The watch list uses `docs.grok.com`. The tool checks the HTTP status, media type and body before accepting a page. Unusable pages are skipped in comparisons and their facts never count as removals. The [method](docs/METHOD.md) describes retries, limits and failure handling.
 
 ## Related
 
@@ -65,5 +86,7 @@ xAI（Grok）の公開ドキュメントを、毎週月曜に自動で確認す�
 
 - **先週からの変更**: 数値や上限（コンテキスト長、料金、レート制限、日付など）の追加・削除・変更を一覧にします。
 - **ページ間のずれ**: 同じモデルについて、別のページが違う数字を書いている場合に「要確認の可能性」として挙げます。どちらが正しいかは判断せず、誤りだとも言いません。プランやバージョンの違いで、わざと違う場合もあります。
+
+`run --dry-run` でファイルを書き換えずに報告を確認できます。`--min-pages` の指定に満たない場合は終了コード 2 で止まり、以前の記録を維持します。`compare` では保存した2日分をオフラインで再比較できます。旧版には表の削除を二重に数える不具合があり、再比較で確認した削除数は2026年12月14日が10件、21日が5件です。当時の報告書はそのまま残しています。
 
 ページ全文は保存しません（著作権のため）。保存するのは短い文、数値、URL、ページのハッシュだけです。ルールと限界は [docs/METHOD.md](docs/METHOD.md) に書いています。xAIとは無関係の個人プロジェクトで、MITライセンスです。

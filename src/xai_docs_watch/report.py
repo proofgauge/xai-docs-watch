@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .diff import _sig
+from .diff import _models, _sig
 
 WORDING = (
     "Every item below is a difference between two pieces of public text, found by fixed rules. "
@@ -15,7 +15,7 @@ WORDING = (
 
 
 def _q(s: str) -> str:
-    return "`" + s.replace("`", "'") + "`"
+    return "`" + s[:240].replace("`", "'") + "`"
 
 
 def _page_url(snap: dict, page: str) -> str:
@@ -55,7 +55,7 @@ def render_report(snap: dict, diff: dict, inc: dict, max_items: int = 200) -> st
     L.append("")
     L.append("| Page | HTTP | Facts | sha256 of normalised text (first 12) |")
     L.append("| --- | --- | --- | --- |")
-    for p, v in snap["pages"].items():
+    for p, v in sorted(snap["pages"].items()):
         L.append("| [%s](%s) | %s | %d | %s |" % (p, v["url"], v["status"] if v["status"] else "error", v["facts"],
                                                   (v["sha256"] or "n/a: %s" % v["error"])[:12] if v["sha256"] else "n/a (%s)" % v["error"]))
     if bad:
@@ -68,17 +68,25 @@ def render_report(snap: dict, diff: dict, inc: dict, max_items: int = 200) -> st
         L.append("Nothing to compare yet (baseline run).")
         L.append("")
     else:
+        L.append("Both snapshots contain usable text for **%d** pages." % diff["compared_pages"])
+        L.append("")
         if diff["skipped_pages"]:
-            L.append("Skipped (not fetched in one of the two runs): %s." % ", ".join(diff["skipped_pages"]))
+            L.append("Fetch failed in at least one run for %s." % ", ".join(diff["skipped_pages"]))
             L.append("")
         if diff["pages_new"]:
             L.append("Pages new to the watch list: %s." % ", ".join(diff["pages_new"]))
             L.append("")
+        if diff["pages_gone"]:
+            L.append("The watch list no longer includes %s." % ", ".join(diff["pages_gone"]))
+            L.append("")
         if diff["page_hash_changed"]:
             L.append("Pages whose normalised text changed: %s." % ", ".join("[%s](%s)" % (p, _page_url(snap, p)) for p in diff["page_hash_changed"]))
             L.append("")
+        elif diff["compared_pages"]:
+            L.append("No text changed on the compared pages since %s." % diff["baseline"])
+            L.append("")
         else:
-            L.append("No page text changed since %s." % diff["baseline"])
+            L.append("No pages were comparable. This run cannot establish whether the text changed.")
             L.append("")
 
         def block(title, items, fmt):
@@ -92,9 +100,20 @@ def render_report(snap: dict, diff: dict, inc: dict, max_items: int = 200) -> st
                 L.append("- ... and %d more (see the snapshot files)" % (len(items) - max_items))
             L.append("")
 
-        block("Changed facts", diff["changed"], lambda d: "- [%s](%s), section %s\n  - before: %s\n  - now: %s\n  - numbers: %s -> %s" % (
-            d["new"]["page"], _page_url(snap, d["new"]["page"]), _q(d["new"]["section"] or "(top)"), _q(d["old"]["text"]), _q(d["new"]["text"]),
-            _q(", ".join(_sig(d["old"])) or "-"), _q(", ".join(_sig(d["new"])) or "-")))
+        def changed(item):
+            old, new = item["old"], item["new"]
+            lines = [
+                "- [%s](%s), section %s" % (new["page"], _page_url(snap, new["page"]), _q(new["section"] or "(top)")),
+                "  - before: %s" % _q(old["text"]),
+                "  - now: %s" % _q(new["text"]),
+            ]
+            for label, signature in (("values", _sig), ("model IDs", _models)):
+                if signature(old) != signature(new):
+                    lines.append("  - %s %s -> %s" % (
+                        label, _q(", ".join(signature(old)) or "-"), _q(", ".join(signature(new)) or "-")))
+            return "\n".join(lines)
+
+        block("Changed facts", diff["changed"], changed)
         block("Added facts", diff["added"], lambda f: "- [%s](%s), section %s: %s" % (f["page"], _page_url(snap, f["page"]), _q(f["section"] or "(top)"), _q(f["text"])))
         block("Removed facts", diff["removed"], lambda f: "- %s, section %s: %s" % (f["page"], _q(f["section"] or "(top)"), _q(f["text"])))
     L.append("## Diff 2: same entity, different values on different pages (possible inconsistency, needs human check)")
@@ -104,14 +123,19 @@ def render_report(snap: dict, diff: dict, inc: dict, max_items: int = 200) -> st
              "Same number everywhere: %d. Different numbers: %d. Stated on one page only (not comparable): %d." % (
                  len(ok), inc["compared"], inc["agree"], len(inc["differ"]), inc["single_page"]))
     L.append("")
-    if not inc["differ"]:
-        L.append("None found. Every model attribute stated on two or more pages carries the same number on all of them.")
+    if not inc["compared"]:
+        L.append("No model attributes were comparable across pages.")
+        L.append("")
+    elif not inc["differ"]:
+        L.append("None found among the model attributes compared.")
         L.append("")
     for it in inc["differ"][:max_items]:
         L.append("- **%s**, %s, %s: possible inconsistency, needs human check" % (it["entity"], it["attribute"], it["qualifier"]))
         for pg in it["pages"]:
             for q in pg["quotes"]:
                 L.append("  - [%s](%s): %s" % (pg["page"], _page_url(snap, pg["page"]), _q(q)))
+    if len(inc["differ"]) > max_items:
+        L.append("- ... and %d more (see the snapshot file)" % (len(inc["differ"]) - max_items))
     L.append("")
     L.append("---")
     L.append("Generated by xai-docs-watch. Method and limits: [docs/METHOD.md](../docs/METHOD.md).")
@@ -124,7 +148,9 @@ def readme_latest(snap: dict, diff: dict, inc: dict) -> str:
     s = ["<!-- LATEST:START -->", "## Latest run", "",
          "- Snapshot **%s**, fetched %s." % (snap["date"], snap["fetched_at_jst"]),
          "- %d of %d pages reached, %d facts extracted." % (ok, len(snap["pages"]), len(snap["facts"]))]
-    if diff["baseline"]:
+    if diff["baseline"] and not diff["compared_pages"]:
+        s.append("- No comparable pages with the %s snapshot." % diff["baseline"])
+    elif diff["baseline"]:
         s.append("- Since %s: %d added, %d removed, %d changed, %d reworded with the same numbers; %d pages with new text." % (
             diff["baseline"], c["added"], c["removed"], c["changed"], c["reworded"], c["hash_changed"]))
     else:
@@ -137,7 +163,9 @@ def readme_latest(snap: dict, diff: dict, inc: dict) -> str:
 
 def update_marked(path: Path, start: str, end: str, block: str, insert_after: str | None = None) -> None:
     text = path.read_text(encoding="utf-8")
-    if start in text and end in text:
+    if start in text or end in text:
+        if text.count(start) != 1 or text.count(end) != 1 or text.index(end) < text.index(start):
+            raise ValueError("Incomplete, duplicated or misplaced README markers")
         text = re.sub(re.escape(start) + r".*?" + re.escape(end), lambda m: block, text, flags=re.S)
     elif insert_after and insert_after in text:
         text = text.replace(insert_after, insert_after + "\n\n" + block, 1)
@@ -148,7 +176,9 @@ def update_marked(path: Path, start: str, end: str, block: str, insert_after: st
 
 def changelog_entry(snap: dict, diff: dict, inc: dict) -> str:
     c = counts(diff, inc)
-    if diff["baseline"]:
+    if diff["baseline"] and not diff["compared_pages"]:
+        line = "no comparable pages with %s" % diff["baseline"]
+    elif diff["baseline"]:
         line = "+%d added, -%d removed, ~%d changed, %d reworded; %d pages with new text" % (
             c["added"], c["removed"], c["changed"], c["reworded"], c["hash_changed"])
     else:
