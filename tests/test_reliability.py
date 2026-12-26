@@ -249,6 +249,36 @@ class WeeklyRun(unittest.TestCase):
             cli.run(self.root, FIX / "week2", START + WEEK)
         self.assertEqual(inventory(self.root), before)
 
+    def test_degraded_same_day_rerun_never_loses_a_page(self):
+        cli.run(self.root, FIX / "week1", START)
+        partial = self.root / "partial"
+        shutil.copytree(FIX / "week2", partial)
+        (partial / "overview.md").unlink()
+        # Even the same total count can hide a lost page.
+        (partial / "developers__missing.md").write_text("Available now", encoding="utf-8")
+        before = inventory(self.root)
+        preview = cli.run(self.root, partial, START, write=False)
+        self.assertEqual(preview["reached"], 3)
+        with self.assertRaisesRegex(ValueError, "would lose usable pages: overview"):
+            cli.run(self.root, partial, START)
+        self.assertEqual(inventory(self.root), before)
+        self.assertTrue(cli.run(self.root, FIX / "week2", START)["written"])
+
+    def test_backdated_run_cannot_roll_back_the_latest_summary(self):
+        cli.run(self.root, FIX / "week2", START + WEEK)
+        before = inventory(self.root)
+        with self.assertRaisesRegex(ValueError, "Newer snapshot"):
+            cli.run(self.root, FIX / "week1", START)
+        self.assertEqual(before, inventory(self.root))
+        self.assertFalse(cli.run(self.root, FIX / "week1", START, write=False)["written"])
+
+    def test_new_date_still_allows_threshold_policy(self):
+        cli.run(self.root, FIX / "week1", START)
+        partial = self.root / "partial"
+        shutil.copytree(FIX / "week2", partial)
+        (partial / "overview.md").unlink()
+        self.assertTrue(cli.run(self.root, partial, START + WEEK, min_pages=2)["written"])
+
     def test_stage_failure_leaves_no_partial_first_run(self):
         (self.root / "README.md").write_text("# Example\n<!-- LATEST:START -->\n")
         before = inventory(self.root)

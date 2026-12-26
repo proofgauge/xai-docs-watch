@@ -13,6 +13,27 @@ from .publish import publish
 from .report import render_report
 
 
+def _check_history(directory: Path, snap: dict) -> None:
+    """Keep the latest summary current and retain successful same-day reads."""
+    history = snapshot.dated_files(directory)
+    if not history:
+        return
+    latest = history[-1]
+    if latest.stem > snap["date"]:
+        raise ValueError(f"Newer snapshot {latest.stem} already exists. Check the clock.")
+    if latest.stem != snap["date"]:
+        return
+    saved = snapshot.load(latest)
+    if saved["date"] != latest.stem:
+        raise ValueError(f"Snapshot date does not match {latest.name}")
+    lost = sorted(
+        page for page, record in saved["pages"].items()
+        if record.get("sha256") and not snap["pages"].get(page, {}).get("sha256")
+    )
+    if lost:
+        raise ValueError("Same-day rerun would lose usable pages: " + ", ".join(lost))
+
+
 def run(root: Path, offline: Path | None = None, now: dt.datetime | None = None,
         write: bool = True, min_pages: int = 1) -> dict:
     """Collect a result. Insufficient coverage and dry runs never change files."""
@@ -27,6 +48,7 @@ def run(root: Path, offline: Path | None = None, now: dt.datetime | None = None,
     inc = find_inconsistencies(snap)
     accepted = ok >= min_pages
     if write and accepted:
+        _check_history(root / "snapshots", snap)
         publish(root, snap, d, inc)
     return {"snapshot": snap, "diff": d, "inconsistencies": inc, "reached": ok,
             "accepted": accepted, "written": write and accepted}

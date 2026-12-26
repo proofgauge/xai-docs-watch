@@ -90,3 +90,13 @@ xAI（Grok）の公開ドキュメントを、毎週月曜に自動で確認す�
 `run --dry-run` でファイルを書き換えずに報告を確認できます。`--min-pages` の指定に満たない場合は終了コード 2 で止まり、以前の記録を維持します。`compare` では保存した2日分をオフラインで再比較できます。旧版には表の削除を二重に数える不具合があり、再比較で確認した削除数は2026年12月14日が10件、21日が5件です。当時の報告書はそのまま残しています。
 
 ページ全文は保存しません（著作権のため）。保存するのは短い文、数値、URL、ページのハッシュだけです。ルールと限界は [docs/METHOD.md](docs/METHOD.md) に書いています。xAIとは無関係の個人プロジェクトで、MITライセンスです。
+
+## Reruns and clock changes
+
+For the same Japanese calendar date, a rerun must retain every page already
+read successfully that day. Replacing a missing page with a different one
+does not qualify, even if the number of pages is unchanged. A run dated
+before the newest saved snapshot also stops before publication. Use
+`run --dry-run` to inspect such a result. Check the clock and source list,
+then retry when the missing pages are available. On a new date the existing
+`--min-pages` policy still applies.
