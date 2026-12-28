@@ -14,11 +14,11 @@ The reports are plain Markdown in [reports/](reports/), one per week. A one-line
 <!-- LATEST:START -->
 ## Latest run
 
-- Snapshot **2026-12-21**, fetched 2026-12-21 12:49:40 JST.
+- Snapshot **2026-12-28**, fetched 2026-12-28 13:35:17 JST.
 - 39 of 39 pages reached, 1193 facts extracted.
-- Since 2026-12-14: 7 added, 10 removed, 2 changed, 2 reworded with the same numbers; 31 pages with new text.
+- Since 2026-12-21: 0 added, 0 removed, 0 changed, 0 reworded with the same numbers; 0 pages with new text.
 - Possible inconsistencies between pages (need human check): 0 of 63 comparable model attributes.
-- Full report: [reports/2026-12-21.md](reports/2026-12-21.md).
+- Full report: [reports/2026-12-28.md](reports/2026-12-28.md).
 <!-- LATEST:END -->
 
 ## What is in this repository
