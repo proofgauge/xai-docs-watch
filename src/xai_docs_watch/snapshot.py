@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+from collections import Counter
 from pathlib import Path
 
 from .extract import extract, normalize_text, sha256_text
 
 JST = dt.timezone(dt.timedelta(hours=9), "JST")
 SCHEMA = 1
+KEEP = 8
 
 
 def build_snapshot(fetched: dict, now: dt.datetime | None = None, entities: dict | None = None) -> dict:
@@ -17,8 +19,9 @@ def build_snapshot(fetched: dict, now: dt.datetime | None = None, entities: dict
     pages, facts, specs = {}, [], []
     entities = entities or {}
     for page, r in fetched.items():
-        if r["text"] is None:
-            pages[page] = {"url": r["url"], "status": r["status"], "error": r["error"], "sha256": None, "facts": 0}
+        if r["status"] != 200 or not (r["text"] or "").strip() or r.get("error"):
+            pages[page] = {"url": r["url"], "status": r["status"],
+                           "error": r.get("error") or "missing usable Markdown", "sha256": None, "facts": 0}
             continue
         norm = normalize_text(r["text"])
         fs, sp = extract(r["text"], page, entities.get(page))
@@ -65,18 +68,75 @@ def save(snap: dict, directory: Path) -> Path:
     return p
 
 
-def prune(directory: Path, keep: int = 8) -> list[str]:
-    """Keep the newest `keep` dated snapshot files in the working tree. Older ones stay in git history."""
-    files = sorted(directory.glob("????-??-??.json"))
-    gone = files[:-keep] if keep and len(files) > keep else []
+def dated_files(directory: Path) -> list[Path]:
+    """Keep unrelated files and directories out of history selection and pruning."""
+    files = []
+    for f in directory.glob("????-??-??.json"):
+        if f.is_symlink() or not f.is_file():
+            continue
+        try:
+            date = dt.date.fromisoformat(f.stem)
+        except ValueError:
+            continue
+        if date.isoformat() == f.stem:
+            files.append(f)
+    return sorted(files)
+
+
+def prune(directory: Path, keep: int = KEEP) -> list[str]:
+    """Keep the newest dated snapshots. Older ones stay in git history."""
+    files = dated_files(directory)
+    gone = files[:-keep] if keep > 0 else []
     for f in gone:
         f.unlink()
     return [f.name for f in gone]
 
 
+def load(path: Path) -> dict:
+    """Reject incompatible history instead of silently comparing missing data."""
+    snap = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        if snap["schema"] != SCHEMA or dt.date.fromisoformat(snap["date"]).isoformat() != snap["date"]:
+            raise ValueError
+        pages = snap["pages"]
+        facts = snap["facts"]
+        if (not isinstance(pages, dict) or not isinstance(facts, list)
+                or not isinstance(snap["specs"], list)):
+            raise ValueError
+        if not all(isinstance(snap.get(k), str) for k in ("fetched_at_jst", "fetched_at_utc")):
+            raise ValueError
+        counts = Counter(f["page"] for f in facts)
+        for page, item in pages.items():
+            if (not isinstance(item, dict) or not {"url", "status", "sha256", "facts", "error"} <= item.keys()
+                    or item["facts"] != counts[page]
+                    or (item["sha256"] is not None and not isinstance(item["sha256"], str))):
+                raise ValueError
+        keys = set()
+        for fact in facts:
+            if (fact["page"] not in pages or not pages[fact["page"]]["sha256"]
+                    or fact["kind"] not in ("prose", "table") or fact["key"] in keys
+                    or not all(isinstance(fact[k], str) for k in ("key", "text", "section"))):
+                raise ValueError
+            values = fact["value"] if fact["kind"] == "table" else fact["quantities"]
+            if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+                raise ValueError
+            keys.add(fact["key"])
+        for spec in snap["specs"]:
+            if (spec["page"] not in pages or not pages[spec["page"]]["sha256"]
+                    or not all(isinstance(spec[k], str)
+                               for k in ("attribute", "entity", "qualifier", "value", "text"))):
+                raise ValueError
+    except (ValueError, KeyError, TypeError) as exc:
+        raise ValueError("Invalid or unsupported snapshot %s" % path.name) from exc
+    return snap
+
+
 def previous(directory: Path, before_date: str) -> dict | None:
     """Most recent snapshot strictly older than before_date, or None."""
-    files = sorted(f for f in directory.glob("????-??-??.json") if f.stem < before_date)
+    files = [f for f in dated_files(directory) if f.stem < before_date]
     if not files:
         return None
-    return json.loads(files[-1].read_text(encoding="utf-8"))
+    snap = load(files[-1])
+    if snap["date"] != files[-1].stem:
+        raise ValueError("Snapshot date does not match %s" % files[-1].name)
+    return snap

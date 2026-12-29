@@ -278,6 +278,11 @@ def split_row_label(label: str) -> tuple[str | None, str, str]:
     return (base or None), qual, label
 
 
+def table_value(value: str) -> str:
+    """Retain an exact comparison token without copying a long free-text cell."""
+    return value if len(value) <= 240 else "sha256:" + sha256_text(value)
+
+
 def extract_facts(md: str, page: str) -> list[dict]:
     return extract(md, page)[0]
 
@@ -365,10 +370,10 @@ def extract(md: str, page: str, default_entity: str | None = None) -> tuple[list
                         if mt:
                             attr, val = "%s [%s]" % (col, mt.group(1)), mt.group(2)
                         qs = quantities(val)
-                        sig = qs if qs else [re.sub(r"\s+", " ", val.lower())]
+                        sig = qs if qs else [table_value(re.sub(r"\s+", " ", val.lower()))]
                         add({"page": page, "section": section, "kind": "table", "key": "%s|%s|t|%s|%s" % (page, section, label.lower(), attr.lower()),
                              "entity": entity, "attribute": attr.lower(), "qualifier": qual.lower(),
-                             "text": "%s | %s = %s" % (label, attr, val)[:240], "quantities": qs, "value": sig, "models": model_ids(label + " " + val)})
+                             "text": ("%s | %s = %s" % (label, attr, val))[:240], "quantities": qs, "value": sig, "models": model_ids(label + " " + val)})
             continue
         stripped = line.strip()
         if not stripped or stripped.startswith(("<", ">")) and not stripped.startswith("> "):
